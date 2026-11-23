@@ -90,6 +90,9 @@ const FLOWERS = [
   // pink roses with a spray of steel-blue sea holly
   { flower: "pink roses & eryngium", date: "2026-10-31", note: "",
     swatch: "radial-gradient(circle at 70% 32%, #5b7fbd 0 19%, transparent 21%), radial-gradient(circle at 30% 72%, #5b7fbd 0 11%, transparent 13%), radial-gradient(circle at 35% 35%, #ffd6e6, #e24e92)" },
+  // a Thanksgiving mix in harvest colours: burnt orange, burgundy, gold, brown, cream
+  { flower: "Thanksgiving bouquet", date: "2026-11-20", note: "",
+    swatch: "radial-gradient(circle at 30% 30%, #8c1c2b 0 20%, transparent 22%), radial-gradient(circle at 72% 34%, #f2b632 0 18%, transparent 20%), radial-gradient(circle at 60% 70%, #7a4a21 0 15%, transparent 17%), radial-gradient(circle at 26% 72%, #f6e7c8 0 10%, transparent 12%), linear-gradient(135deg, #e8833a, #c85a17)" },
 ];
 
 // The little bloom drawn next to each flower-log entry, picked by matching the flower name.
