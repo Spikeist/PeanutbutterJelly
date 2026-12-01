@@ -575,11 +575,18 @@ body.has-lightbox { overflow: hidden; }
   color: var(--muted);
 }
 
-/* the live clock: days · hours · minutes · seconds */
+/* the "all" view: years · months · weeks · days as tiles... */
 .timer-tiles {
   display: flex;
   gap: 6px;
   margin: 8px 0 0;
+}
+
+/* ...with hours · minutes · seconds ticking in a slimmer row beneath */
+.timer-clock {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 0;
 }
 
 /* the same span in a single unit, e.g. "3,283 hours" */
@@ -607,7 +614,7 @@ body.has-lightbox { overflow: hidden; }
 
 .is-future .timer-total-num { color: var(--pink-ink); }
 
-/* little tabs: d·h·m·s, years, months, days, hours, minutes, seconds */
+/* little tabs: all, years, months, weeks, days, hours, minutes, seconds */
 .timer-views {
   display: flex;
   flex-wrap: wrap;
@@ -674,6 +681,26 @@ body.has-lightbox { overflow: hidden; }
 }
 
 .is-future .timer-num { color: var(--pink-ink); }
+
+/* the slim hours · minutes · seconds row: same shape, no tile behind it, lighter type */
+.timer-clock .timer-cell,
+.milestone-newest .timer-clock .timer-cell {
+  padding: 6px 4px 0;
+  background: none;
+}
+
+.timer-clock .timer-num {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--purple);
+}
+
+.is-future .timer-clock .timer-num { color: var(--pink-ink); }
+
+.timer-clock .timer-unit {
+  margin-top: 2px;
+  font-size: 9.5px;
+}
 
 /* ---------------------------------------------------------------------
    Next anniversary

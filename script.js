@@ -289,9 +289,10 @@ function zonedInstant(dateIso, timeHm) {
 // An instant as a position on the TIME_ZONE wall clock. Differences between two of these are
 // "clock time" rather than raw elapsed time, so a day always turns over at the same clock time
 // (midnight stays midnight) even after a daylight-saving change.
+const wallToMs = (w) => Date.UTC(w.y, w.m - 1, w.d, w.hour, w.minute, w.second);
+
 function wallMs(instant) {
-  const w = wallClock(new Date(instant));
-  return Date.UTC(w.y, w.m - 1, w.d, w.hour, w.minute, w.second);
+  return wallToMs(wallClock(new Date(instant)));
 }
 
 // Splits a span of milliseconds into whole days, hours, minutes and seconds.
@@ -306,28 +307,55 @@ function breakdown(ms) {
   };
 }
 
-// The whole span between two instants expressed in ONE unit at a time (years and months follow
-// the calendar in TIME_ZONE; the rest are clock time, see wallMs).
-function totals(from, to) {
-  const a = wallClock(new Date(from));
-  const b = wallClock(new Date(to));
-  const ms = Math.max(0,
-    Date.UTC(b.y, b.m - 1, b.d, b.hour, b.minute, b.second) -
-    Date.UTC(a.y, a.m - 1, a.d, a.hour, a.minute, a.second));
-  let months = (b.y - a.y) * 12 + (b.m - a.m);
-  const aRest = [a.d, a.hour, a.minute, a.second];
-  const bRest = [b.d, b.hour, b.minute, b.second];
-  for (let i = 0; i < 4; i++) {
-    if (bRest[i] !== aRest[i]) { if (bRest[i] < aRest[i]) months -= 1; break; }
-  }
-  if (months < 0) months = 0;
+// A wall-clock position moved by a whole number of calendar months. The day is clamped to the
+// month's last day, so the 31st plus one month lands on the 30th (or the 28th).
+function shiftMonths(w, n) {
+  const index = (w.m - 1) + n;
+  const year = w.y + Math.floor(index / 12);
+  const month = ((index % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Date.UTC(year, month, Math.min(w.d, lastDay), w.hour, w.minute, w.second);
+}
+
+// Everything a clock shows about the span between an event and now (either may come first).
+// Both arguments are wall-clock positions from wallClock().
+//   parts  = the span as years + months + weeks + days + hours + minutes + seconds, all together
+//   totals = the whole span expressed in ONE unit at a time
+// Years and months follow the calendar, anchored on the event's own day of the month (so a month
+// completes on the 29th for something that happened on a 29th); the rest is clock time.
+function measure(eventWall, nowWall) {
+  const eventMs = wallToMs(eventWall);
+  const nowMs = wallToMs(nowWall);
+  const future = nowMs < eventMs;
+  const dir = future ? -1 : 1; // which way "now" lies from the event
+
+  // Whole calendar months: start from the plain month difference, step back if that overshoots.
+  let months = Math.abs((nowWall.y - eventWall.y) * 12 + (nowWall.m - eventWall.m));
+  while (months > 0 && dir * (shiftMonths(eventWall, dir * months) - nowMs) > 0) months -= 1;
+
+  const span = Math.abs(nowMs - eventMs);
+  const rest = Math.abs(nowMs - shiftMonths(eventWall, dir * months)); // what is left after the months
+  const restDays = Math.floor(rest / 86400000);
   return {
-    years: Math.floor(months / 12),
-    months,
-    days: Math.floor(ms / 86400000),
-    hours: Math.floor(ms / 3600000),
-    minutes: Math.floor(ms / 60000),
-    seconds: Math.floor(ms / 1000),
+    future,
+    parts: {
+      years: Math.floor(months / 12),
+      months: months % 12,
+      weeks: Math.floor(restDays / 7),
+      days: restDays % 7,
+      hours: Math.floor((rest % 86400000) / 3600000),
+      minutes: Math.floor((rest % 3600000) / 60000),
+      seconds: Math.floor((rest % 60000) / 1000),
+    },
+    totals: {
+      years: Math.floor(months / 12),
+      months,
+      weeks: Math.floor(span / 604800000),
+      days: Math.floor(span / 86400000),
+      hours: Math.floor(span / 3600000),
+      minutes: Math.floor(span / 60000),
+      seconds: Math.floor(span / 1000),
+    },
   };
 }
 
@@ -507,19 +535,30 @@ function renderCounter() {
 /* ---------------------------------------------------------------------
    Live clocks (milestones and the anniversary countdown)
    --------------------------------------------------------------------- */
-const TIMER_UNITS = ["years", "months", "days", "hours", "minutes", "seconds"];
+const TIMER_UNITS = ["years", "months", "weeks", "days", "hours", "minutes", "seconds"];
+const CALENDAR_UNITS = ["years", "months", "weeks", "days"]; // the big tiles of the "all" view
+const CLOCK_UNITS = ["hours", "minutes", "seconds"];         // the slim live row beneath them
 const clocks = []; // every live clock on the page
 
-// Builds the clock block: the "since / until" line, the d·h·m·s tiles, the single-unit total,
-// and the little tabs that switch between them.
+const singular = (unit) => unit.replace(/s$/, "");
+
+// Builds the clock block: the "since / until" line, the "all" view (years · months · weeks · days
+// as tiles, with hours · minutes · seconds ticking beneath), the single-unit total, and the
+// little tabs that switch between them.
 function buildClock(instant, host) {
-  const cells = {};
-  const tiles = h("p", { class: "timer-tiles" },
-    ["days", "hours", "minutes", "seconds"].map((unit) => {
-      cells[unit] = h("span", { class: "timer-num", text: "0" });
-      return h("span", { class: "timer-cell timer-" + unit }, [cells[unit], h("span", { class: "timer-unit", text: unit })]);
-    })
-  );
+  const cells = {};  // unit -> the number
+  const labels = {}; // unit -> the word under it
+  const boxes = {};  // unit -> the whole tile
+  const cell = (unit) => {
+    cells[unit] = h("span", { class: "timer-num", text: "0" });
+    labels[unit] = h("span", { class: "timer-unit", text: unit });
+    boxes[unit] = h("span", { class: "timer-cell timer-" + unit }, [cells[unit], labels[unit]]);
+    return boxes[unit];
+  };
+  const full = h("div", { class: "timer-full" }, [
+    h("p", { class: "timer-tiles" }, CALENDAR_UNITS.map(cell)),
+    h("p", { class: "timer-clock" }, CLOCK_UNITS.map(cell)),
+  ]);
   const totalNum = h("span", { class: "timer-total-num", text: "0" });
   const totalUnit = h("span", { class: "timer-total-unit", text: "" });
   const total = h("p", { class: "timer-total", hidden: true }, [totalNum, " ", totalUnit]);
@@ -527,18 +566,18 @@ function buildClock(instant, host) {
 
   const tabs = {};
   const tabRow = h("div", { class: "timer-views", role: "group", "aria-label": "Show the time as" });
-  const clock = { instant, host, cells, since, tiles, total, totalNum, totalUnit, tabs, view: "split" };
+  const clock = { instant, host, cells, labels, boxes, since, full, total, totalNum, totalUnit, tabs, view: "all" };
   const addTab = (view, label) => {
-    const btn = h("button", { type: "button", class: "timer-view", "data-view": view, "aria-pressed": view === "split" ? "true" : "false", text: label });
+    const btn = h("button", { type: "button", class: "timer-view", "data-view": view, "aria-pressed": view === "all" ? "true" : "false", text: label });
     btn.addEventListener("click", () => selectView(clock, view));
     tabs[view] = btn;
     tabRow.appendChild(btn);
   };
-  addTab("split", "d · h · m · s");
+  addTab("all", "all");
   for (const unit of TIMER_UNITS) addTab(unit, unit);
 
   host.appendChild(since);
-  host.appendChild(tiles);
+  host.appendChild(full);
   host.appendChild(total);
   host.appendChild(tabRow);
   clocks.push(clock);
@@ -551,36 +590,41 @@ function selectView(clock, view) {
   for (const key of Object.keys(clock.tabs)) {
     clock.tabs[key].setAttribute("aria-pressed", key === view ? "true" : "false");
   }
-  clock.tiles.hidden = view !== "split";
-  clock.total.hidden = view === "split";
+  clock.full.hidden = view !== "all";
+  clock.total.hidden = view === "all";
   tickClock(clock, Date.now());
 }
 
+function setHidden(el, hidden) {
+  if (el.hidden !== hidden) el.hidden = hidden;
+}
+
 function tickClock(clock, now) {
-  if (clock.wall === undefined) clock.wall = wallMs(clock.instant);
-  const diff = wallMs(now) - clock.wall;
-  const future = diff < 0;
-  if (clock.view === "split") {
-    const t = breakdown(diff);
-    setText(clock.cells.days, String(t.days));
-    setText(clock.cells.hours, pad2(t.hours));
-    setText(clock.cells.minutes, pad2(t.minutes));
-    setText(clock.cells.seconds, pad2(t.seconds));
+  if (!clock.eventWall) clock.eventWall = wallClock(new Date(clock.instant));
+  const m = measure(clock.eventWall, wallClock(new Date(now)));
+  if (clock.view === "all") {
+    for (const unit of CALENDAR_UNITS) {
+      setText(clock.cells[unit], String(m.parts[unit]));
+      setText(clock.labels[unit], m.parts[unit] === 1 ? singular(unit) : unit);
+    }
+    for (const unit of CLOCK_UNITS) {
+      setText(clock.cells[unit], pad2(m.parts[unit]));
+      setText(clock.labels[unit], m.parts[unit] === 1 ? singular(unit) : unit);
+    }
+    // Leading empty units stay out of the way: no "0 years", and no "0 months" in the first month.
+    setHidden(clock.boxes.years, m.parts.years < 1);
+    setHidden(clock.boxes.months, m.parts.years < 1 && m.parts.months < 1);
   }
   // Totals decide which tabs exist (only units with at least 1) and feed the single-unit view.
-  const all = future ? totals(now, clock.instant) : totals(clock.instant, now);
-  for (const unit of TIMER_UNITS) {
-    const show = all[unit] >= 1;
-    if (clock.tabs[unit].hidden === show) clock.tabs[unit].hidden = !show;
-  }
-  if (clock.view !== "split") {
-    if (all[clock.view] < 1) { selectView(clock, "split"); return; }
-    const n = all[clock.view];
+  for (const unit of TIMER_UNITS) setHidden(clock.tabs[unit], m.totals[unit] < 1);
+  if (clock.view !== "all") {
+    const n = m.totals[clock.view];
+    if (n < 1) { selectView(clock, "all"); return; }
     setText(clock.totalNum, formatNumber(n));
-    setText(clock.totalUnit, n === 1 ? clock.view.replace(/s$/, "") : clock.view);
+    setText(clock.totalUnit, n === 1 ? singular(clock.view) : clock.view);
   }
-  setText(clock.since, future ? "counting down to it" : "and counting, since then");
-  clock.host.classList.toggle("is-future", future);
+  setText(clock.since, m.future ? "counting down to it" : "and counting, since then");
+  clock.host.classList.toggle("is-future", m.future);
 }
 
 /* ---------------------------------------------------------------------
