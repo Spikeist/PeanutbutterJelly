@@ -53,6 +53,7 @@ const GATE_STORAGE_KEY = "pbj-gate-open"; // localStorage flag: each device only
 const MILESTONES = [
   { label: "First date", date: "2026-04-29", time: "16:30" },
   { label: "First kiss", date: "2026-06-27", time: "23:30" },
+  { label: "Going exclusive", date: "2026-07-03", time: "22:00" }, // time is approximate
   { label: "Officially us", date: "2026-09-18", time: "18:30" },
 ];
 
