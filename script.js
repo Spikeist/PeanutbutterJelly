@@ -9,10 +9,15 @@
 const NAMES = { him: "Parker", her: "Julie" };
 
 /* ---- The big day ---------------------------------------------------- */
-// The moment it became official (date as YYYY-MM-DD, time as 24h HH:MM), in this time zone.
+// The day it became official (date as YYYY-MM-DD, time as 24h HH:MM), in this time zone.
 const OFFICIAL_DATE = "2026-09-18";
 const OFFICIAL_TIME = "18:30";
 const TIME_ZONE = "America/Chicago";
+
+// Every time in this file is a best guess kept for the record. While this is false the site
+// ignores them: each day counts from midnight and only dates are shown. Set it to true to count
+// from the recorded times and show them again.
+const USE_EXACT_TIMES = false;
 
 // Hero copy.
 const HERO_CAPTION = "the day I asked properly";
@@ -25,7 +30,7 @@ const COUNTER_BEFORE_TEXT = "Day 0 — begins 9/18"; // shown until the official
 const SECTION_COPY = {
   milestonesTitle: "Milestones",
   anniversaryTitle: "Next anniversary",
-  anniversarySub: "same day, same time, every year",
+  anniversarySub: "same day, every year",
   flowersTitle: "The Flower Log",
   flowersSub: "every bouquet so far",
   flowersCount: "{n} bouquets and counting", // {n} becomes the number of entries in FLOWERS
@@ -47,13 +52,15 @@ const GATE_WRONG_TEXT = "Not quite — try again, no rush 💜";
 const GATE_STORAGE_KEY = "pbj-gate-open"; // localStorage flag: each device only asks once
 
 /* ---- Milestones ----------------------------------------------------- */
-// Add a milestone = add one line. date is YYYY-MM-DD, time is 24h HH:MM (in TIME_ZONE).
-// Each one shows a live clock of the time passed since it happened, down to the second.
+// Add a milestone = add one line. date is YYYY-MM-DD. time (24h HH:MM, in TIME_ZONE) is optional
+// and only used while USE_EXACT_TIMES is true; otherwise it is simply kept on record.
+// Each one shows a live clock of the time passed since that day, down to the second.
 // A milestone that is still in the future counts down to it, then flips to counting up by itself.
+// yearly (optional) is how its anniversary reads after "1 year": the default is "since <label>".
 const MILESTONES = [
   { label: "First date", date: "2026-04-29", time: "16:30" },
   { label: "First kiss", date: "2026-06-27", time: "23:30" },
-  { label: "Going exclusive", date: "2026-07-03", time: "22:00" }, // time is approximate
+  { label: "Officially exclusive", date: "2026-07-03", time: "22:00", yearly: "officially exclusive" },
   { label: "Officially us", date: "2026-09-18", time: "18:30" },
 ];
 
@@ -279,6 +286,14 @@ function zonedInstant(dateIso, timeHm) {
   return result;
 }
 
+// An instant as a position on the TIME_ZONE wall clock. Differences between two of these are
+// "clock time" rather than raw elapsed time, so a day always turns over at the same clock time
+// (midnight stays midnight) even after a daylight-saving change.
+function wallMs(instant) {
+  const w = wallClock(new Date(instant));
+  return Date.UTC(w.y, w.m - 1, w.d, w.hour, w.minute, w.second);
+}
+
 // Splits a span of milliseconds into whole days, hours, minutes and seconds.
 function breakdown(ms) {
   const total = Math.floor(Math.abs(ms) / 1000);
@@ -292,11 +307,13 @@ function breakdown(ms) {
 }
 
 // The whole span between two instants expressed in ONE unit at a time (years and months follow
-// the calendar in TIME_ZONE; the rest are exact elapsed time).
+// the calendar in TIME_ZONE; the rest are clock time, see wallMs).
 function totals(from, to) {
-  const ms = Math.max(0, to - from);
   const a = wallClock(new Date(from));
   const b = wallClock(new Date(to));
+  const ms = Math.max(0,
+    Date.UTC(b.y, b.m - 1, b.d, b.hour, b.minute, b.second) -
+    Date.UTC(a.y, a.m - 1, a.d, a.hour, a.minute, a.second));
   let months = (b.y - a.y) * 12 + (b.m - a.m);
   const aRest = [a.d, a.hour, a.minute, a.second];
   const bRest = [b.d, b.hour, b.minute, b.second];
@@ -315,6 +332,10 @@ function totals(from, to) {
 }
 
 const pad2 = (n) => (n < 10 ? "0" : "") + n;
+
+// Which time a clock counts from, and whether a recorded time is shown (see USE_EXACT_TIMES).
+const clockTime = (hm) => (USE_EXACT_TIMES && hm ? hm : "00:00");
+const showsTime = (hm) => Boolean(USE_EXACT_TIMES && hm);
 
 /* ---------------------------------------------------------------------
    Gate
@@ -417,7 +438,7 @@ function renderHero() {
   $("#hero-est-date").textContent = formatLongDate(OFFICIAL_DATE);
   $("#hero-caption").textContent = HERO_CAPTION;
   const time = $("#hero-est-time");
-  if (time) time.setAttribute("datetime", OFFICIAL_DATE + "T" + OFFICIAL_TIME);
+  if (time) time.setAttribute("datetime", OFFICIAL_DATE + (showsTime(OFFICIAL_TIME) ? "T" + OFFICIAL_TIME : ""));
 }
 
 function applyCopy() {
@@ -460,7 +481,7 @@ function renderCounter() {
   const spokenEl = $("#counter-spoken");
   if (!daysEl) return;
 
-  const elapsed = Date.now() - zonedInstant(OFFICIAL_DATE, OFFICIAL_TIME);
+  const elapsed = wallMs(Date.now()) - wallMs(zonedInstant(OFFICIAL_DATE, clockTime(OFFICIAL_TIME)));
 
   if (elapsed < 0) {
     liveEl.hidden = true;
@@ -536,7 +557,8 @@ function selectView(clock, view) {
 }
 
 function tickClock(clock, now) {
-  const diff = now - clock.instant;
+  if (clock.wall === undefined) clock.wall = wallMs(clock.instant);
+  const diff = wallMs(now) - clock.wall;
   const future = diff < 0;
   if (clock.view === "split") {
     const t = breakdown(diff);
@@ -570,8 +592,8 @@ function renderMilestones() {
   list.textContent = "";
 
   const sorted = MILESTONES.slice().sort((a, b) => {
-    const ka = a.date + "T" + (a.time || "00:00");
-    const kb = b.date + "T" + (b.time || "00:00");
+    const ka = a.date + "T" + clockTime(a.time);
+    const kb = b.date + "T" + clockTime(b.time);
     return ka < kb ? -1 : ka > kb ? 1 : 0;
   });
 
@@ -582,13 +604,13 @@ function renderMilestones() {
     const body = h("div", { class: "milestone-body" }, [
       h("p", { class: "milestone-label" }, withAmpersands(item.label)),
       h("p", { class: "milestone-meta" }, [
-        h("time", { datetime: item.date + (item.time ? "T" + item.time : ""), text: formatLongDate(item.date) }),
-        item.time ? h("span", { class: "milestone-time", text: " · " + formatTime(item.time) }) : null,
+        h("time", { datetime: item.date + (showsTime(item.time) ? "T" + item.time : ""), text: formatLongDate(item.date) }),
+        showsTime(item.time) ? h("span", { class: "milestone-time", text: " · " + formatTime(item.time) }) : null,
       ]),
     ]);
     const li = h("li", { class: "milestone" + (newest ? " milestone-newest" : "") }, [node, body]);
     list.appendChild(li);
-    const clock = buildClock(zonedInstant(item.date, item.time), body);
+    const clock = buildClock(zonedInstant(item.date, clockTime(item.time)), body);
     clock.li = li;
   });
 }
@@ -604,14 +626,15 @@ function nextAnniversary(now) {
   for (const item of MILESTONES) {
     const { y } = parseISODate(item.date);
     const monthDay = item.date.slice(4); // "-09-17"
-    const time = item.time || "00:00";
+    const time = clockTime(item.time);
     for (let year = y + 1; year < y + 500; year++) {
       const iso = String(year) + monthDay;
       const instant = zonedInstant(iso, time);
       if (instant <= now) continue;
-      const official = item.date === OFFICIAL_DATE && time === OFFICIAL_TIME;
+      const official = item.date === OFFICIAL_DATE && time === clockTime(OFFICIAL_TIME);
       if (!best || instant < best.instant || (instant === best.instant && official)) {
-        best = { iso, time, instant, nth: year - y, label: item.label, official };
+        best = { iso, time, instant, nth: year - y, label: item.label, yearly: item.yearly, official,
+          showTime: showsTime(item.time) };
       }
       break;
     }
@@ -621,9 +644,11 @@ function nextAnniversary(now) {
 
 function anniversaryLabel(next) {
   if (next.official) return "our " + ordinal(next.nth) + " anniversary";
+  const years = next.nth + (next.nth === 1 ? " year " : " years ");
+  if (next.yearly) return years + next.yearly; // e.g. "1 year officially exclusive"
   const label = String(next.label);
   const lower = label.charAt(0).toLowerCase() + label.slice(1); // "First date" -> "first date"
-  return next.nth + (next.nth === 1 ? " year since " : " years since ") + lower;
+  return years + "since " + lower;
 }
 
 function renderAnniversary() {
@@ -634,8 +659,8 @@ function renderAnniversary() {
   if (!next) return;
   host.appendChild(h("p", { class: "milestone-label" }, withAmpersands(anniversaryLabel(next))));
   host.appendChild(h("p", { class: "milestone-meta" }, [
-    h("time", { datetime: next.iso + "T" + next.time, text: formatLongDate(next.iso) }),
-    h("span", { class: "milestone-time", text: " · " + formatTime(next.time) }),
+    h("time", { datetime: next.iso + (next.showTime ? "T" + next.time : ""), text: formatLongDate(next.iso) }),
+    next.showTime ? h("span", { class: "milestone-time", text: " · " + formatTime(next.time) }) : null,
   ]));
   if (anniversaryClock) {
     const at = clocks.indexOf(anniversaryClock);
